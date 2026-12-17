@@ -1,0 +1,60 @@
+name: qa-run
+
+# Dispatched by the start-run Edge Function, one job per test run.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: test_runs.id to execute
+        required: true
+        type: string
+
+concurrency:
+  group: qa-run-${{ inputs.run_id }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUN_ID: ${{ inputs.run_id }}
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - name: Validate run id
+        run: '[[ "$RUN_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "invalid run_id"; exit 1; }'
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - run: npm ci
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - run: npm run build
+
+      - name: Run the QA pipeline
+        run: node dist/run.js "$RUN_ID"
+
+      # Never leave a run stuck in queued/running. Plain REST call: works even if npm ci or the build failed.
+      - name: Mark run failed
+        if: failure() || cancelled()
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || exit 0
+          curl -sS --fail -X PATCH "$SUPABASE_URL/rest/v1/test_runs?id=eq.$RUN_ID&status=in.(queued,running)" \
+            -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" \
+            -H "Content-Type: application/json" \
+            -d "{\"status\":\"failed\",\"error\":\"The test runner stopped unexpectedly (job failed, timed out or was cancelled).\",\"finished_at\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"

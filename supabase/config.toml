@@ -1,0 +1,12 @@
+# Minimal Supabase CLI config. Every unlisted setting uses the CLI default.
+project_id = "agentic-qa"
+
+[auth]
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/**"]
+
+[auth.email]
+enable_confirmations = false # local dev only; keep confirmations ON in the hosted project
+
+[functions.start-run]
+verify_jwt = true
