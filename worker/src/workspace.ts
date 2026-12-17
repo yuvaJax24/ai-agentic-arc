@@ -40,9 +40,12 @@ function cleanEnv(ctx: Ctx, extra: Record<string, string> = {}): NodeJS.ProcessE
   return { ...env, ...extra }
 }
 
-function run(args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number): Promise<{ code: number | null; output: string }> {
+function run(args: string[], cwd: string, env: NodeJS.ProcessEnv, timeoutMs: number, signal?: AbortSignal): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })
+    // SIGINT, not SIGKILL: Playwright stops gracefully and still writes the report for finished tests.
+    if (signal?.aborted) child.kill('SIGINT')
+    else signal?.addEventListener('abort', () => child.kill('SIGINT'), { once: true })
     let output = ''
     const onData = (d: Buffer) => {
       output += d.toString()
@@ -142,7 +145,7 @@ export async function runTests(ctx: Ctx, dir: string, opts: { grep?: string; res
   rmSync(path.join(dir, resultsFile), { force: true })
   const args = [PLAYWRIGHT, 'test', '--config', 'playwright.config.ts']
   if (opts.grep) args.push('--grep', opts.grep)
-  const { output } = await run(args, dir, cleanEnv(ctx, { RESULTS_FILE: resultsFile }), 32 * 60_000)
+  const { output } = await run(args, dir, cleanEnv(ctx, { RESULTS_FILE: resultsFile }), 32 * 60_000, ctx.signal)
   const file = path.join(dir, resultsFile)
   if (!existsSync(file)) throw new Error(`Playwright produced no report: ${ctx.mask(output).slice(-1500)}`)
   return JSON.parse(readFileSync(file, 'utf8')) as PwReport

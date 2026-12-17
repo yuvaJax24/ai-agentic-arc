@@ -72,6 +72,7 @@ export async function explore(
     await page.goto(ctx.baseUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 })
 
     for (let step = 1; step <= LIMITS.steps; step++) {
+      ctx.signal.throwIfAborted()
       await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {})
       if (!inScope(page.url())) {
         await page.goto(ctx.baseUrl, { waitUntil: 'domcontentloaded' })
@@ -84,6 +85,12 @@ export async function explore(
       }
 
       const signature = screenSignature(page.url(), aria)
+      const liveShot = await page.screenshot({ type: 'jpeg', quality: 60, timeout: 10_000 }).catch(() => null)
+      await ctx.live({
+        message: `explore ${step}: AI is choosing the next action`,
+        url: page.url(),
+        screenshotPath: liveShot ? await ctx.upload(`live/step-${step}.jpg`, liveShot, 'image/jpeg').catch(() => null) : null,
+      })
       const out: ExplorerOutput = await ctx.llm.call('explorer', explorerSchema, {
         baseUrl: ctx.baseUrl,
         allowedPathPrefix: `${origin}/`,

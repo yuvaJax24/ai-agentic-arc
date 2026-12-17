@@ -41,6 +41,9 @@ export interface Image {
 
 export class AgentError extends Error {}
 
+// A hung provider call would otherwise stall the run silently until the 60-minute job timeout.
+const LLM_TIMEOUT_MS = 180_000
+
 /**
  * One agent call: system prompt from src/prompts/{name}.md, masked JSON input, optional images,
  * output validated against the Zod schema. A validation failure is retried once with the error appended.
@@ -48,6 +51,8 @@ export class AgentError extends Error {}
  */
 export class Llm {
   usage = { inputTokens: 0, outputTokens: 0, calls: 0 }
+  /** Aborts in-flight calls when the tester cancels the run. */
+  signal?: AbortSignal
 
   constructor(
     private model: LanguageModel,
@@ -72,7 +77,7 @@ export class Llm {
         messages.push({ role: 'user', content: `Your previous output was invalid: ${lastError.slice(0, 2000)}\nReturn ONLY a JSON object that matches the schema.` })
       }
       try {
-        const result = await generateText({ model: this.model, system: loadPrompt(name), messages, output: Output.object({ schema }), maxOutputTokens: this.maxOutputTokens, maxRetries: 2 })
+        const result = await generateText({ model: this.model, system: loadPrompt(name), messages, output: Output.object({ schema }), maxOutputTokens: this.maxOutputTokens, maxRetries: 2, abortSignal: AbortSignal.any([AbortSignal.timeout(LLM_TIMEOUT_MS), ...(this.signal ? [this.signal] : [])]) })
         this.usage.calls++
         this.usage.inputTokens += result.totalUsage.inputTokens ?? 0
         this.usage.outputTokens += result.totalUsage.outputTokens ?? 0

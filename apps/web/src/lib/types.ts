@@ -44,7 +44,7 @@ export interface ProjectRow {
   created_at: string
 }
 
-export type RunStatus = 'queued' | 'running' | 'completed' | 'blocked' | 'failed'
+export type RunStatus = 'queued' | 'running' | 'completed' | 'blocked' | 'failed' | 'cancelled'
 
 export interface RunTotals {
   passed: number
@@ -74,6 +74,8 @@ export interface RunRow {
   totals: RunTotals | null
   error: string | null
   github_run_url: string | null
+  live: { message?: string; url?: string; screenshotPath?: string | null; at?: string } | null
+  cancel_requested?: boolean
   created_at: string
   started_at: string | null
   finished_at: string | null

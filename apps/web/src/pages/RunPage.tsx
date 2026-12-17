@@ -1,4 +1,4 @@
-import { Check, Download, Printer } from 'lucide-react'
+import { Check, Download, Printer, Square } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { toast } from 'sonner'
@@ -54,12 +54,18 @@ export function RunPage() {
     return () => void supabase.removeChannel(channel)
   }, [id, loadRun, loadResults])
 
-  const finished = run && ['completed', 'blocked', 'failed'].includes(run.status)
+  const finished = run && ['completed', 'blocked', 'failed', 'cancelled'].includes(run.status)
   useEffect(() => {
     if (!finished) return
     const paths = results.flatMap((r) => [r.screenshot_path, r.trace_path]).filter((p): p is string => !!p)
     void signedUrls(paths).then(setUrls)
   }, [finished, results])
+
+  const livePath = run?.live?.screenshotPath
+  const [liveShot, setLiveShot] = useState<string | null>(null)
+  useEffect(() => {
+    if (livePath) void signedUrls([livePath]).then((m) => m[livePath] && setLiveShot(m[livePath]))
+  }, [livePath])
 
   if (error) return <p className="text-destructive">{error}</p>
   if (!run) return <p className="text-muted-foreground">Loading run…</p>
@@ -70,6 +76,13 @@ export function RunPage() {
     } catch (e) {
       toast.error((e as Error).message)
     }
+  }
+
+  const cancelRun = async () => {
+    if (!window.confirm('Cancel this run? Tests that already finished keep their results.')) return
+    const { error: e } = await supabase.rpc('cancel_run', { p_run_id: run.id })
+    if (e) toast.error(e.message)
+    else void loadRun()
   }
 
   return (
@@ -91,6 +104,11 @@ export function RunPage() {
           </p>
         </div>
         <StatusBadge status={run.status} className="text-sm" />
+        {!finished && (
+          <Button variant="destructive" className="no-print ml-auto" disabled={run.cancel_requested} onClick={() => void cancelRun()}>
+            <Square /> {run.cancel_requested ? 'Cancelling…' : 'Cancel run'}
+          </Button>
+        )}
         {finished && (
           <div className="no-print ml-auto flex gap-2">
             <Button variant="outline" onClick={() => download(`test-cases-${projectName || run.id}.csv`, testCaseCsv(results))}>
@@ -116,10 +134,10 @@ export function RunPage() {
         </Alert>
       )}
 
-      {!finished && <Progress run={run} results={results} />}
+      {!finished && <Progress run={run} results={results} liveShot={liveShot} />}
 
-      {(run.status === 'failed' || run.status === 'blocked') && (
-        <Alert variant="destructive">
+      {(run.status === 'failed' || run.status === 'blocked' || run.status === 'cancelled') && (
+        <Alert variant={run.status === 'cancelled' ? 'default' : 'destructive'}>
           <AlertTitle>Run {run.status}</AlertTitle>
           <AlertDescription>
             <p>{run.error ?? run.gate?.blockingReasons?.join('; ') ?? 'No reason recorded.'}</p>
@@ -140,7 +158,7 @@ function duration(from: string, to: string) {
   return `${Math.floor(s / 60)}m ${s % 60}s`
 }
 
-function Progress({ run, results }: { run: RunRow; results: ResultRow[] }) {
+function Progress({ run, results, liveShot }: { run: RunRow; results: ResultRow[]; liveShot: string | null }) {
   const current = STAGES.indexOf(run.stage as (typeof STAGES)[number])
   const count = (s: string) => results.filter((r) => r.status === s).length
   return (
@@ -173,6 +191,16 @@ function Progress({ run, results }: { run: RunRow; results: ResultRow[] }) {
           <a href={run.github_run_url} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
             View live runner logs on GitHub
           </a>
+        )}
+        {run.live?.message && (
+          <div className="space-y-2 rounded-md border p-3">
+            <p className="text-sm" aria-live="polite">
+              <span className="font-medium">Now:</span> {run.live.message}
+              {run.live.at && <span className="text-muted-foreground"> · {new Date(run.live.at).toLocaleTimeString()}</span>}
+            </p>
+            {run.live.url && <p className="truncate text-xs text-muted-foreground">Page: {run.live.url}</p>}
+            {liveShot && <img src={liveShot} alt={`Screenshot of ${run.live.url ?? 'the current page'}`} className="max-h-96 rounded border" />}
+          </div>
         )}
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {results.length} scenarios · {count('passed')} passed · {count('failed')} failed · {count('pending')} pending

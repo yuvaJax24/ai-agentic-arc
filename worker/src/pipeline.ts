@@ -40,12 +40,31 @@ export async function runPipeline(db: SupabaseClient, runId: string): Promise<vo
   let browser: Browser | null = null
   let workDir: string | null = null
   const update = async (fields: Record<string, unknown>) => must(await db.from('test_runs').update(fields).eq('id', runId), 'update run')
+  let liveState: Record<string, unknown> = {}
+  const live = async (fields: Record<string, unknown>) => {
+    liveState = { ...liveState, ...fields, at: new Date().toISOString() }
+    // Progress display only: a failed write must not fail the run.
+    await db.from('test_runs').update({ live: liveState }).eq('id', runId).then(() => {}, () => {})
+  }
+  // Tester cancel: poll the flag set by cancel_run(); aborting stops LLM calls and Playwright.
+  const cancel = new AbortController()
+  const cancelPoll = setInterval(() => {
+    db.from('test_runs').select('cancel_requested').eq('id', runId).maybeSingle().then(
+      ({ data }) => data?.cancel_requested && cancel.abort(new Error('Cancelled by the tester.')),
+      () => {}, // a missed poll is retried in 5 s
+    )
+  }, 5_000)
   const stage = async (name: string, fields: Record<string, unknown> = {}) => {
+    cancel.signal.throwIfAborted()
     console.log(`== ${name}`)
     await update({ stage: name, ...fields })
+    liveState = {}
+    await live({ message: `Started ${name.replace(/_/g, ' ')}` })
   }
-  const finish = async (status: 'completed' | 'blocked' | 'failed', fields: Record<string, unknown> = {}) => {
-    await db.from('test_results').update({ status: 'skipped', actual: 'The run ended before this scenario was executed.' }).eq('run_id', runId).eq('status', 'pending')
+  const finish = async (status: 'completed' | 'blocked' | 'failed' | 'cancelled', fields: Record<string, unknown> = {}) => {
+    clearInterval(cancelPoll)
+    const notRun = status === 'cancelled' ? 'Not run: the run was cancelled.' : 'The run ended before this scenario was executed.'
+    await db.from('test_results').update({ status: 'skipped', actual: notRun }).eq('run_id', runId).eq('status', 'pending')
     await update({ status, stage: 'finalizing', finished_at: new Date().toISOString(), totals: await computeTotals(db, runId), llm_usage: llm?.usage ?? null, ...fields })
   }
 
@@ -73,6 +92,7 @@ export async function runPipeline(db: SupabaseClient, runId: string): Promise<vo
     const credentials = project.app_username && secrets.app_password ? { username: project.app_username, password: secrets.app_password } : null
 
     llm = new Llm(createModel(profile.llm_provider, profile.llm_model, secrets.llm_api_key), mask, profile.llm_provider === 'anthropic' ? 32_000 : 16_000)
+    llm.signal = cancel.signal
     try {
       await llm.ping()
     } catch (e) {
@@ -93,7 +113,13 @@ export async function runPipeline(db: SupabaseClient, runId: string): Promise<vo
       userId: run.user_id,
       baseUrl: project.app_url,
       credentials,
-      log: (m) => console.log(mask(m)),
+      signal: cancel.signal,
+      log: (m) => {
+        const s = mask(m)
+        console.log(s)
+        void live({ message: s })
+      },
+      live: (f) => live({ ...f, ...(f.message && { message: mask(f.message) }), ...(f.url && { url: mask(f.url) }) }),
       upload: async (rel, body, contentType) => {
         const p = `${run.user_id}/${runId}/${rel}`
         must(await db.storage.from('artifacts').upload(p, body, { contentType, upsert: true }), `upload ${rel}`)
@@ -236,7 +262,7 @@ export async function runPipeline(db: SupabaseClient, runId: string): Promise<vo
           if (setupError && s.role === 'authenticated') {
             await updateResult(s.scenarioId, { status: 'failed', failure_type: 'test_data_issue', actual: `Login setup failed: ${mask(setupError).slice(0, 1000)}` })
           } else {
-            await updateResult(s.scenarioId, { status: 'skipped', actual: skipped.get(s.scenarioId) ?? (globalErrors[0] ? mask(globalErrors[0]).slice(0, 500) : 'No test was generated for this scenario.') })
+            await updateResult(s.scenarioId, { status: 'skipped', actual: cancel.signal.aborted ? 'Not run: the run was cancelled.' : skipped.get(s.scenarioId) ?? (globalErrors[0] ? mask(globalErrors[0]).slice(0, 500) : 'No test was generated for this scenario.') })
           }
           continue
         }
@@ -337,12 +363,18 @@ export async function runPipeline(db: SupabaseClient, runId: string): Promise<vo
     await stage('finalizing')
     await finish('completed')
   } catch (e) {
+    // Any error after a cancel (aborted LLM call, interrupted Playwright, checkpoint) is the cancel itself.
+    if (cancel.signal.aborted) {
+      await finish('cancelled', { error: 'Cancelled by the tester. Results finished before the cancel are kept.' })
+      return
+    }
     const message = mask(e instanceof Error ? e.message : String(e)).slice(0, 2000)
     console.error(mask(e instanceof Error ? (e.stack ?? e.message) : String(e)))
     if (e instanceof BlockedError) await finish('blocked', { error: message })
     else await finish('failed', { error: e instanceof UserError ? message : `Run failed: ${message}` })
     if (!(e instanceof UserError) && !(e instanceof BlockedError)) throw e
   } finally {
+    clearInterval(cancelPoll)
     await browser?.close().catch(() => {})
     if (workDir) removeWorkspace(workDir) // holds the login session state
   }
