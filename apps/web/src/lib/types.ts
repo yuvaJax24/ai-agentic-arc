@@ -73,6 +73,7 @@ export interface RunRow {
   gate: GateOutput | null
   totals: RunTotals | null
   error: string | null
+  github_run_url: string | null
   created_at: string
   started_at: string | null
   finished_at: string | null

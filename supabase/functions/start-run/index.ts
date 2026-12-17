@@ -85,7 +85,11 @@ Deno.serve(async (req) => {
       body: JSON.stringify({ ref, inputs: { run_id: run.id } }),
     }).catch((e: Error) => e)
     if (res instanceof Error) dispatchError = `Could not reach GitHub: ${res.message}`
-    else if (!res.ok) dispatchError = `GitHub refused to start the test runner (HTTP ${res.status}). Check GH_PAT, GH_OWNER and GH_REPO.`
+    else if (!res.ok) {
+      // GitHub's message names the missing permission or resource; it contains no secrets.
+      const detail = ((await res.json().catch(() => null)) as { message?: string } | null)?.message
+      dispatchError = `GitHub refused to start the test runner (HTTP ${res.status}${detail ? `: ${detail}` : ''}). Check GH_PAT (Actions: read & write on this repo), GH_OWNER and GH_REPO.`
+    }
   }
   if (dispatchError) {
     await admin.from('test_runs').update({ status: 'failed', error: dispatchError, finished_at: new Date().toISOString() }).eq('id', run.id)

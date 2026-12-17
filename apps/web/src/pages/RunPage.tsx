@@ -166,6 +166,14 @@ function Progress({ run, results }: { run: RunRow; results: ResultRow[] }) {
             </li>
           ))}
         </ol>
+        {run.stage === 'queued' && (
+          <p className="text-sm text-muted-foreground">Waiting for the test runner to start. Setup (install + browser) takes 2–4 minutes.</p>
+        )}
+        {run.github_run_url && (
+          <a href={run.github_run_url} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
+            View live runner logs on GitHub
+          </a>
+        )}
         <p className="text-sm text-muted-foreground" aria-live="polite">
           {results.length} scenarios · {count('passed')} passed · {count('failed')} failed · {count('pending')} pending
         </p>

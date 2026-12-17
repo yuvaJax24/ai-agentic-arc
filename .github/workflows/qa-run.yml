@@ -28,7 +28,9 @@ jobs:
       run:
         working-directory: worker
     steps:
+      # Runs before checkout, when worker/ does not exist yet: use the workspace root.
       - name: Validate run id
+        working-directory: .
         run: '[[ "$RUN_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo "invalid run_id"; exit 1; }'
 
       - uses: actions/checkout@v4
@@ -52,6 +54,7 @@ jobs:
       # Never leave a run stuck in queued/running. Plain REST call: works even if npm ci or the build failed.
       - name: Mark run failed
         if: failure() || cancelled()
+        working-directory: .
         run: |
           [[ "$RUN_ID" =~ ^[0-9a-fA-F-]{36}$ ]] || exit 0
           curl -sS --fail -X PATCH "$SUPABASE_URL/rest/v1/test_runs?id=eq.$RUN_ID&status=in.(queued,running)" \
