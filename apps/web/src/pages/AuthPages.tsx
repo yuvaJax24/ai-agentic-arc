@@ -53,7 +53,7 @@ export function LoginPage() {
 
   const forgot = async (email: string) => {
     if (!loginSchema.shape.email.safeParse(email).success) return toast.error('Enter your email above first.')
-    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/reset-password` })
+    const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}${import.meta.env.BASE_URL}reset-password` })
     if (error) toast.error(error.message)
     else toast.success('If that email has an account, a reset link is on its way.')
   }
@@ -101,7 +101,7 @@ export function SignupPage() {
       <EmailPasswordForm
         submitLabel="Sign up"
         onSubmit={async (v) => {
-          const { data, error } = await supabase.auth.signUp({ ...v, options: { emailRedirectTo: `${window.location.origin}/login` } })
+          const { data, error } = await supabase.auth.signUp({ ...v, options: { emailRedirectTo: `${window.location.origin}${import.meta.env.BASE_URL}login` } })
           if (error) toast.error(plainAuthError(error.message))
           else if (!data.session) setSentTo(v.email) // email confirmation is on
         }}
